@@ -1,11 +1,11 @@
 ADAR EDITING CLUSTERS
 ============================================================
 Parameters      : runs of >=3 T>C edits, max 200 nt apart
-Genomes         : 1847
-Genomes affected: 199
-Bases masked    : 1003
-Branches with a new or extended run: 41
-Added by the per-genome sweep: 452 base(s) in 117 genome(s)
+Genomes         : 1886
+Genomes affected: 220
+Bases masked    : 1028
+Branches with a new or extended run: 45
+Added by the per-genome sweep: 227 base(s) in 121 genome(s)
 
 Runs are detected on the tree, so a run inherited by a clade is one
 event; the first edit of each run is kept and the rest masked to N.
