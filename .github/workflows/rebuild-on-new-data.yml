@@ -66,7 +66,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mafft
-          python3 -m pip install --quiet 'artic-raccoon==1.0.2' pyyaml biopython
+          # pypdf is for fetch_insp_cases.py, which reads the INSP situation
+          # report PDFs. Leaving it out does not fail that step - it is
+          # continue-on-error - it just makes every report unreadable, which
+          # is how the case denominator sat unchanged from 19 November to 30
+          # December without anyone being told.
+          python3 -m pip install --quiet 'artic-raccoon==1.0.2' pyyaml biopython pypdf
           IQ=iqtree-3.0.1-Linux-intel
           curl -sL "https://github.com/iqtree/iqtree3/releases/download/v3.0.1/${IQ}.tar.gz" \
             | tar -xz
@@ -116,8 +121,39 @@ jobs:
         # rather than written. A layout change upstream stops the series
         # rather than corrupting it, so this never fails the rebuild: a stale
         # denominator is stated on the page, a wrong one would not be.
+        #
+        # Not failing the rebuild is not the same as saying nothing. The
+        # script reports an unreadable report per report, so a missing
+        # dependency or a layout change reads as ordinary attrition and
+        # scrolls past; that is exactly what happened for six weeks. The age
+        # of the newest report is the one figure that tells the two apart, so
+        # it is checked here and raised as a run annotation, and the pull
+        # request states it beside the genome counts.
         continue-on-error: true
-        run: python3 fetch_insp_cases.py
+        run: |
+          python3 fetch_insp_cases.py || echo "::warning::fetch_insp_cases.py exited non-zero"
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          STALE_DAYS = 10
+          try:
+              d = json.load(open("insp_case_counts.json"))
+              latest = d["latest"]
+          except Exception as e:
+              print(f"::warning::no INSP case counts to read ({e})")
+              raise SystemExit
+          age = (datetime.date.today()
+                 - datetime.date.fromisoformat(latest["date"])).days
+          line = (f"SitRep {latest['sitrep']}, {latest['date']}, "
+                  f"{latest['cases']} confirmed cases ({age} days old)")
+          print(line)
+          if age > STALE_DAYS:
+              print(f"::warning::INSP case denominator is {age} days old - "
+                    f"newest readable report is SitRep {latest['sitrep']} of "
+                    f"{latest['date']}. The dashboard will state that date, "
+                    f"but check whether insp.cd changed its report layout.")
+          with open(os.environ["GITHUB_ENV"], "a") as fh:
+              fh.write(f"INSP_SUMMARY={line}\n")
+          PY
 
       - name: Cross-check the alignment against Pathoplexus
         if: steps.check.outputs.run == 'yes'
@@ -310,7 +346,7 @@ jobs:
           {
           echo 'table<<FIGURES_EOF'
           python3 - <<'PY'
-          import json, subprocess
+          import datetime, json, subprocess
 
           def published(path):
               return subprocess.run(["git", "show", f"HEAD:{path}"],
@@ -402,6 +438,22 @@ jobs:
                   print(f"| {label} | `{field}` | {o_txt} | {n_txt} | - |")
                   continue
               print(f"| {label} | `{field}` | {o} | **{n}** | {n - o:+d} |")
+
+          # The case denominator the dashboard divides by. It comes from
+          # insp.cd, not from Pathoplexus, and its refresh is allowed to fail
+          # without failing this run - so state its date here, where someone
+          # reads it before merging, rather than letting it go stale unseen.
+          try:
+              latest = json.load(open("insp_case_counts.json"))["latest"]
+              age = (datetime.date.today()
+                     - datetime.date.fromisoformat(latest["date"])).days
+              pct = 100 * new["n_sequences"] / latest["cases"]
+              flag = f" - {age} days old" if age > 10 else ""
+              print(f"| INSP confirmed cases | SitRep {latest['sitrep']}, "
+                    f"{latest['date']}{flag} | - | **{latest['cases']}** | "
+                    f"{pct:.1f}% sequenced |")
+          except Exception as e:
+              print(f"| INSP confirmed cases | unreadable | - | - | {e} |")
           PY
           echo 'FIGURES_EOF'
           } >> "$GITHUB_OUTPUT"
